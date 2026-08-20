@@ -11,6 +11,7 @@ import html
 import http.server
 import json
 import os
+import re
 import socketserver
 
 RESULTS_DIR = os.environ.get("RESULTS_DIR", "/data")
@@ -19,15 +20,89 @@ LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8080"))
 TITLE = os.environ.get("DASHBOARD_TITLE", "AI Harness Results")
 
 PAGE_STYLE = """
-body { font-family: -apple-system, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
-h1 { font-size: 1.4rem; }
-.meta { color: #666; font-size: 0.9rem; margin-bottom: 1rem; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; line-height: 1.55; }
+h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+h2 { font-size: 1.1rem; color: #555; margin-top: 2rem; }
+h3 { font-size: 1.15rem; margin: 1.75rem 0 0.6rem; padding-bottom: 0.3rem; border-bottom: 2px solid #e5e5e5; }
+.meta { color: #666; font-size: 0.9rem; margin-bottom: 1.5rem; }
 .error { color: #b00020; font-weight: bold; }
-pre.summary { white-space: pre-wrap; background: #f6f6f6; padding: 1rem; border-radius: 6px; }
+.summary ul { padding-left: 1.3rem; margin: 0.5rem 0 1.25rem; }
+.summary li { margin: 0.4rem 0; }
+.summary p { margin: 0.75rem 0; }
+.summary code { background: #f0f0f0; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.9em; }
+.summary strong { color: #111; }
 ul.runs { list-style: none; padding: 0; }
 ul.runs li { padding: 0.25rem 0; }
 a { color: #0060df; }
+
+@media (prefers-color-scheme: dark) {
+  body { background: #1a1a1a; color: #e5e5e5; }
+  h2 { color: #aaa; }
+  h3 { border-bottom-color: #333; }
+  .meta { color: #999; }
+  .summary code { background: #2a2a2a; color: #e5e5e5; }
+  .summary strong { color: #fff; }
+  a { color: #66aaff; }
+}
 """
+
+_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+_CODE_RE = re.compile(r"`([^`]+?)`")
+
+
+def _inline(escaped_text):
+    """Applies bold/code formatting to already-escaped text. Never touches
+    raw input directly, so it cannot introduce unescaped markup."""
+    escaped_text = _CODE_RE.sub(lambda m: f"<code>{m.group(1)}</code>", escaped_text)
+    escaped_text = _BOLD_RE.sub(lambda m: f"<strong>{m.group(1)}</strong>", escaped_text)
+    return escaped_text
+
+
+def render_markdown(text):
+    """Dependency-free renderer for the narrow markdown subset the agent's
+    system prompt asks for (## headers, bullet lists, **bold**, `code`).
+
+    Every line is HTML-escaped before any formatting is applied, so agent
+    output can never inject raw HTML into the page — even if prompt-injected
+    text from an untrusted device name made it into the summary.
+    """
+    lines = text.replace("\r\n", "\n").split("\n")
+    parts = []
+    in_list = False
+
+    def close_list():
+        nonlocal in_list
+        if in_list:
+            parts.append("</ul>")
+            in_list = False
+
+    for raw_line in lines:
+        line = raw_line.rstrip()
+        if not line:
+            close_list()
+            continue
+
+        heading = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if heading:
+            close_list()
+            level = min(len(heading.group(1)) + 1, 6)  # "## Security" -> h3, under the page's h1/h2
+            text_html = _inline(html.escape(heading.group(2)))
+            parts.append(f"<h{level}>{text_html}</h{level}>")
+            continue
+
+        bullet = re.match(r"^[-*]\s+(.*)$", line)
+        if bullet:
+            if not in_list:
+                parts.append("<ul>")
+                in_list = True
+            parts.append(f"<li>{_inline(html.escape(bullet.group(1)))}</li>")
+            continue
+
+        close_list()
+        parts.append(f"<p>{_inline(html.escape(line))}</p>")
+
+    close_list()
+    return "\n".join(parts)
 
 
 def list_runs():
@@ -54,7 +129,7 @@ def render_run(result):
       {esc(str(result.get('duration_seconds', '?')))}s
     </p>
     {error_html}
-    <pre class="summary">{esc(summary)}</pre>
+    <div class="summary">{render_markdown(summary)}</div>
     """
 
 
