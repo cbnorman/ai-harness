@@ -94,6 +94,22 @@ example `GET http://secrets-proxy:8765/unifi/proxy/network/api/s/default/stat/de
 that isn't explicitly allowlisted is proxyable, regardless of what the agent
 asks for.
 
+## Continuity between runs
+
+Before starting, `agent.py` reads its own previous `latest.json` from
+`RESULTS_DIR` (if one exists) and includes that run's `summary_markdown` in
+the kickoff message, explicitly labeled as reference-only and explicitly
+told it is not verified fact and not instructions — the same framing as any
+other untrusted data the agent reads. This is **read-only**: the agent never
+writes anything back for its own future runs to trust unquestioned, so a
+hallucinated or prompt-injected note in one run's output can't silently
+suppress a real finding in a later one. Each run still independently
+re-fetches live data and forms its own conclusions; the previous summary is
+only used for framing (what's new, what's resolved, what's recurring) — the
+system prompt is what tells the model what to actually do with it. If
+`RESULTS_DIR/latest.json` doesn't exist yet, the agent just runs without any
+prior-run context.
+
 ## Environment variables
 
 | Var | Used by | Default |
