@@ -147,6 +147,11 @@ def run():
                 final_text = "\n".join(
                     block["text"] for block in content if block.get("type") == "text"
                 )
+                if stop_reason == "max_tokens":
+                    error = (
+                        f"final answer was cut off: hit ANTHROPIC_MAX_TOKENS={MAX_TOKENS} "
+                        "(thinking and answer text share this budget) — raise it"
+                    )
                 break
 
             tool_results = []
